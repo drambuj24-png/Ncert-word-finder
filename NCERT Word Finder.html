@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NCERT Word Finder</title>
+<meta name="claude:search" content="Search your own NCERT Physics, Chemistry and Biology PDFs for class 11 and 12. Pick a subject, type a word, and see page numbers with the actual page and the word highlighted. A textbook index and keyword finder.">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f3;--card:#fff;--ink:#14262e;--mut:#526870;--line:#c5d2d6;--acc:#0b6e69;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1c21;--card:#172a31;--ink:#e6eff1;--mut:#9db3bb;--line:#31484f;--acc:#5cc9bf;--on:#08201e;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1c21;--card:#172a31;--ink:#e6eff1;--mut:#9db3bb;--line:#31484f;--acc:#5cc9bf;--on:#08201e;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Literata,Georgia,serif}
+main{max-width:720px;margin:auto;padding:16px}
+h1{font-size:1.6rem;margin:0 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+button,select,input[type=search],.file{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px;cursor:pointer}
+.sub button{flex:1}
+button[aria-pressed=true],#go{background:var(--acc);color:var(--on);border-color:var(--acc)}
+#q{flex:1;min-width:0;cursor:text}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.mut{color:var(--mut);font-size:.9rem}
+details{margin:8px 0 16px;border-block:1px solid var(--line);padding:8px 0}
+.hit{margin:18px 0}
+.hit h2{font-size:1.15rem;margin:0}
+canvas{width:100%;height:auto;background:#fff;border:1px solid var(--line);margin-top:6px}
+input[type=file]{display:none}
+body{font:17px/1.5 Nunito,system-ui,sans-serif}
+header{background:var(--acc);color:var(--on);border-radius:18px;padding:18px;margin-bottom:8px}
+header h1{margin:0}header p{margin:4px 0 0}
+h3{font-size:1.05rem;margin:18px 0 8px}
+button,select,input[type=search],.file{border-radius:14px;border-width:2px;min-height:48px}
+.sub button{font-weight:800;font-size:.95rem;padding:12px 4px}
+.sub span{display:block;font-size:1.8rem}
+#cls{width:100%}
+#go{font-weight:800}
+.file{display:inline-block;background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:800}
+details{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px}
+summary{font-weight:800;cursor:pointer}
+#chips a{background:var(--card);border:2px solid var(--acc);color:var(--ink);border-radius:30px;padding:8px 14px;text-decoration:none;font-weight:800}
+.hit{background:var(--card);border-radius:16px;padding:12px;scroll-margin-top:12px}
+</style>
+</head>
+<body>
+<main>
+<header><h1>NCERT Word Finder 🔍</h1><p>Find any word and jump to its page.</p></header>
+<h3>1. Pick your subject</h3>
+<div class="row sub" id="subs"></div>
+<h3>2. Pick your class</h3>
+<div class="row">
+<select id="cls" aria-label="Class"><option value="all">Class 11 and 12</option><option value="11">Class 11</option><option value="12">Class 12</option></select>
+</div>
+<h3>3. Type your word</h3>
+<form class="row" id="form">
+<input type="search" id="q" placeholder="Type a word, e.g. plasmodesmata" aria-label="Word to search">
+<button id="go">Search</button>
+</form>
+<details id="lib">
+<summary>📚 My books (add once)</summary>
+<p class="mut">Do this once. Download each book from ncert.nic.in (Textbooks → “Download complete book”). Choose the subject above and Class 11 or 12, then add the ZIP or PDF files. Add Part 1 and Part 2 both.</p>
+<label class="file">Add ZIP or PDF files<input type="file" id="add" accept=".pdf,.zip" multiple></label>
+<p id="net" role="status"><b>⏳ Checking online saving…</b></p>
+<div id="list"></div>
+</details>
+<p id="msg" class="mut" role="status"></p>
+<div class="row" id="chips"></div>
+<div id="out"></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let subject='Physics',books=[],db=null,run=0,unsaved=false;
+try{subject=localStorage.getItem('subject')||subject}catch(e){}
+navigator.storage?.persist?.().catch(()=>{});
+const say=t=>$('msg').textContent=t;
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const store=m=>db.transaction('b',m).objectStore('b');
+
+let cloud=null;
+const net=t=>{$('net').textContent=t;$('net').style.fontWeight='800'};
+const why=e=>e?.code||e?.message||String(e);
+const docId=b=>b.id.replace(/[^\w-]/g,'_');
+async function upload(blob,type){
+  for(let i=0;;i++){
+    try{return await cloud.assets.upload(blob,{type})}
+    catch(e){if(i>2||!['rate_limited','store_unavailable'].includes(e.code))throw e;await new Promise(r=>setTimeout(r,5000*(i+1)))}
+  }
+}
+// Saves one book online: the PDF, its page text, and a row that points to both
+async function save(b){
+  const pdf=await upload(new Blob([b.blob]),'application/pdf');
+  const txt=await upload(new Blob([JSON.stringify(b.pages)]),'application/json');
+  const row={subject:b.subject,cls:b.cls,name:b.name,offset:b.offset,pdf:pdf.id,txt:txt.id};
+  await cloud.books.doc(docId(b)).set(row);
+  b.row=row;
+}
+async function sync(){
+  say('Loading your saved books…');
+  try{
+    const [db_,assets,user]=await Promise.all(['db','assets','user'].map(n=>window.claude?.use(n)));
+    if(!db_||!assets||!user){net(`❌ Online saving is OFF (missing: ${[!db_&&'db',!assets&&'assets',!user&&'user'].filter(Boolean).join(', ')})`);say('Online saving is not available here. Open your app from the Claude app or claude.ai while signed in.');return}
+    cloud={assets,books:db_.collection(`data/users/${await user.id()}`)};
+    const rows=(await cloud.books.get()).docs.map(d=>d.data());
+    net(`✅ Online saving is ON. Books saved online: ${rows.length}`);
+    for(const r of rows){
+      const id=`${r.subject}|${r.cls}|${r.name}`,old=books.find(b=>b.id===id);
+      if(old){old.row=r;continue}
+      const res=await fetch('/_blob/'+r.txt);
+      if(!res.ok)continue;
+      books.push({id,subject:r.subject,cls:r.cls,name:r.name,offset:r.offset,pages:await res.json(),blob:null,row:r});
+      draw();
+    }
+    for(const b of books.filter(b=>!b.row&&b.blob)){say(`Saving ${b.name} online…`);net(`⏳ Saving ${b.name} online. Keep the app open.`);await save(b)}
+    net(`✅ Saved online: ${books.filter(b=>b.row).length} of ${books.length} files`);
+    draw();say(books.length?'Your saved books are ready.':'');
+  }catch(e){net(`❌ Saving error: ${why(e)}`);say('Could not load or save online. Check your internet and reopen the app.')}
+}
+async function init(){
+  try{
+    const o=indexedDB.open('ncert',1);
+    o.onupgradeneeded=()=>o.result.createObjectStore('b',{keyPath:'id'});
+    db=await req(o);
+    books=await req(store('readonly').getAll());
+  }catch(e){say('Books can’t be saved on this device, so add them again each visit.')}
+  draw();
+  await sync();
+}
+function draw(){
+  $('subs').innerHTML='';
+  for(const s of ['Physics','Chemistry','Biology']){
+    const b=document.createElement('button');
+    b.innerHTML=`<span aria-hidden="true">${{Physics:'⚛️',Chemistry:'🧪',Biology:'🌿'}[s]}</span>${s}`;b.setAttribute('aria-pressed',s===subject);
+    b.onclick=()=>{subject=s;try{localStorage.setItem('subject',s)}catch(e){}run++;$('out').innerHTML='';$('chips').innerHTML='';say('');draw()};
+    $('subs').append(b);
+  }
+  $('list').innerHTML='';
+  const mine=books.filter(b=>b.subject===subject);
+  for(const b of mine){
+    const d=document.createElement('div');d.className='row';
+    const x=document.createElement('button');x.textContent='Remove';
+    x.onclick=async()=>{books=books.filter(k=>k!==b);try{await req(store('readwrite').delete(b.id))}catch(e){}
+      if(b.row&&cloud)try{await cloud.books.doc(docId(b)).delete();await cloud.assets.delete(b.row.pdf);await cloud.assets.delete(b.row.txt)}catch(e){say('Could not remove the online copy. Reopen and try again.')}draw()};
+    d.append(x,` Class ${b.cls}: ${b.name} (${b.pages.length} pages)`);
+    $('list').append(d);
+  }
+  if(!mine.length){$('list').textContent=`No ${subject} books added yet.`;$('lib').open=true}
+}
+const clean=s=>s.normalize('NFKC').toLowerCase().replace(/\u00ad/g,'');
+// Joins the page's text pieces and remembers which piece each character came from
+function join(items){
+  let t='',map=[];
+  items.forEach((it,i)=>{
+    let s=clean(it.str);
+    if(it.hasEOL){s=/[a-z]-$/.test(s)?s.slice(0,-1):s+' '}
+    for(const c of s){
+      if(/\s/.test(c)){if(!t.endsWith(' ')){t+=' ';map.push(i)}}
+      else for(let k=0;k<c.length;k++){t+=c[k];map.push(i)}
+    }
+  });
+  return{t,map};
+}
+const open=async x=>pdfjsLib.getDocument({data:x.arrayBuffer?await x.arrayBuffer():x.slice(0)}).promise;
+async function pdfOf(b){
+  if(b.blob)return b.blob;
+  const r=await fetch('/_blob/'+b.row.pdf);
+  if(!r.ok)throw new Error('missing');
+  return b.blob=await r.arrayBuffer();
+}
+
+async function index(name,blob,cls){
+  const doc=await open(blob),pages=[],votes={};
+  for(let n=1;n<=doc.numPages;n++){
+    say(`Reading ${name}: page ${n} of ${doc.numPages}`);
+    const p=await doc.getPage(n),items=(await p.getTextContent()).items;
+    const [,y0,,y1]=p.view,h=y1-y0;
+    for(const it of items){
+      const y=(it.transform[5]-y0)/h,s=it.str.trim();
+      if(/^\d{1,3}$/.test(s)&&(y<.1||y>.9)){const d=s-n;votes[d]=(votes[d]||0)+1}
+    }
+    pages.push(join(items).t);
+  }
+  const best=Object.entries(votes).sort((a,b)=>b[1]-a[1])[0];
+  await doc.destroy();
+  const b={id:`${subject}|${cls}|${name}`,subject,cls,name,blob:await blob.arrayBuffer(),pages,offset:best&&best[1]>1?+best[0]:null};
+  books=books.filter(k=>k.id!==b.id).concat(b);
+  try{
+    const tx=db.transaction('b','readwrite');tx.objectStore('b').put(b);
+  }catch(e){}
+  if(cloud){say(`Saving ${name} online…`);try{await save(b);net(`✅ Saved online: ${name}`)}catch(e){unsaved=true;net(`❌ Could not save ${name}: ${why(e)}`)}}else unsaved=true;
+  return pages.join('').trim().length;
+}
+$('add').onchange=async e=>{
+  await ready;
+  const files=[...e.target.files],cls=$('cls').value;e.target.value='';
+  if(cls==='all'){say('Choose Class 11 or Class 12 first, then add the files.');return}
+  const bad=[];
+  for(const f of files){
+    try{
+      const list=[];
+      if(/\.zip$/i.test(f.name)){
+        const z=await JSZip.loadAsync(f);
+        for(const x of Object.values(z.files))if(/\.pdf$/i.test(x.name))list.push([x.name,new Blob([await x.async('arraybuffer')])]);
+      }else list.push([f.name,f]);
+      for(const [n,bl] of list)if(!await index(n,bl,cls))bad.push(n);
+    }catch(err){bad.push(f.name);net(`❌ Could not add ${f.name}: ${why(err)}`)}
+    draw();
+  }
+  say(bad.length?`Could not read text from: ${bad.join(', ')}. Use the official NCERT PDF, not a photo scan.`:unsaved?'Books added for now, but some could not be saved online. Check your internet, then add those again.':'Books added and saved. You can search now.');
+};
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const q=clean($('q').value).trim().replace(/\s+/g,' '),me=++run,out=$('out');
+  out.innerHTML='';$('chips').innerHTML='';
+  if(q.length<2){say('Type at least 2 letters.');return}
+  const cls=$('cls').value,set=books.filter(b=>b.subject===subject&&(cls==='all'||b.cls===cls)).sort((a,b)=>a.id.localeCompare(b.id));
+  if(!set.length){say(`Add ${subject} books under “My books” first.`);$('lib').open=true;return}
+  const hits=[];
+  for(const b of set)b.pages.forEach((t,i)=>{if(t.includes(q))hits.push({b,n:i+1})});
+  if(!hits.length){say(`“${q}” was not found. Check the spelling or try the other class.`);return}
+  const no=h=>h.b.offset===null?`PDF page ${h.n} of ${h.b.name}`:`Page ${h.n+h.b.offset}`;
+  say(`🎉 Found on ${hits.length} page(s). Tap a page below to jump to it.${hits.length>30?' Showing the first 30.':''}`);
+  for(const [k,h] of hits.slice(0,30).entries()){
+    const a=document.createElement('a');a.href='#hit-'+k;a.textContent=`Class ${h.b.cls}, ${no(h)}`;
+    a.onclick=ev=>{ev.preventDefault();$('hit-'+k)?.scrollIntoView({behavior:'smooth'})};
+    $('chips').append(a);
+  }
+  for(const [k,h] of hits.slice(0,30).entries()){
+    if(me!==run)return;
+    const d=document.createElement('section');d.className='hit';d.id='hit-'+k;
+    d.innerHTML='<h2></h2><div class="mut"></div><canvas></canvas>';
+    d.children[0].textContent=no(h);
+    d.children[1].textContent=`${subject}, class ${h.b.cls}, ${h.b.name}`;
+    out.append(d);
+    try{await show(h,q,d.children[2])}catch(err){d.children[1].textContent+=' (page could not be drawn)'}
+  }
+};
+async function show(h,q,c){
+  const doc=await open(await pdfOf(h.b)),p=await doc.getPage(h.n),v=p.getViewport({scale:2}),g=c.getContext('2d');
+  c.width=v.width;c.height=v.height;
+  await p.render({canvasContext:g,viewport:v}).promise;
+  const items=(await p.getTextContent()).items,{t,map}=join(items),mark=new Set();
+  for(let i=t.indexOf(q);i>=0;i=t.indexOf(q,i+1))for(let k=i;k<i+q.length;k++)mark.add(map[k]);
+  g.fillStyle='rgba(255,220,0,.45)';
+  for(const i of mark){
+    const it=items[i],len=clean(it.str).length||1,x=pdfjsLib.Util.transform(v.transform,it.transform);
+    // narrow the highlight to the matched letters (estimated by position)
+    const s=clean(it.str),at=[];
+    for(let j=s.indexOf(q);j>=0;j=s.indexOf(q,j+1))at.push([j/len,q.length/len]);
+    const height=Math.hypot(x[2],x[3]),width=it.width*v.scale;
+    for(const [a,w] of at.length?at:[[0,1]])g.fillRect(x[4]+a*width,x[5]-height*.85,w*width,height*1.1);
+  }
+  await doc.destroy();
+}
+const ready=init();
+</script>
+</body>
+</html>
